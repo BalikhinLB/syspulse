@@ -21,6 +21,9 @@ KCM.SimpleKCM {
 
     readonly property bool haveList: Array.isArray(gpuList) && gpuList.length > 0
 
+    // температурный предел активной карты — его сообщает драйвер через сенсор
+    readonly property int cardLimit: Plasmoid.proxyInterface ? (Plasmoid.proxyInterface.tempLimit ?? -1) : -1
+
     ColumnLayout {
         Kirigami.FormLayout {
             Layout.fillWidth: true
@@ -95,10 +98,11 @@ KCM.SimpleKCM {
             SpinBox {
                 id: tempCeilSpin
                 Kirigami.FormData.label: i18n("Предел температурной шкалы (°C):")
-                from: 70
-                to: 115
+                from: 0
+                to: 130
                 stepSize: 5
-                value: plasmoid.configuration.tempCeil ?? 95
+                value: plasmoid.configuration.tempCeil ?? 0
+                specialValueText: i18n("Авто") + (root.cardLimit > 0 ? i18n(" — предел карты %1 °C").arg(root.cardLimit) : "")
                 onValueModified: plasmoid.configuration.tempCeil = value
             }
 
@@ -129,7 +133,13 @@ KCM.SimpleKCM {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 color: Kirigami.Theme.disabledTextColor
-                text: i18n("NVIDIA измеряется через nvidia-smi (загрузка, VRAM, температура, мощность, кулер, процессы). "
+                text: i18n("Температурная шкала привязана к пределу самой карты, а не к «100 градусам»: "
+                    + "внизу (пустой зелёный столбик) — предел минус 35 °C, выше предела — красный. "
+                    + "До ~55 % шкалы цвет остаётся зелёным, потому что это штатная нагрузка: "
+                    + "например для карты с пределом 87 °C зелёными будут до ~71 °C, жёлтыми ~79 °C, "
+                    + "оранжевыми ~84 °C и красными с 87 °C; для карты с пределом 100 °C те же 90 °C "
+                    + "останутся жёлто-зелёными.\n"
+                    + "NVIDIA измеряется через nvidia-smi (загрузка, VRAM, температура, мощность, кулер, процессы). "
                     + "AMD — через sysfs (загрузка, VRAM, температура, мощность; процессы не доступны). "
                     + "Intel — только если ядро отдаёт gpu_busy_percent (новые i915/Arc), иначе загрузка недоступна. "
                     + "Переключатель есть и в попапе виджета, если в системе несколько карт.")

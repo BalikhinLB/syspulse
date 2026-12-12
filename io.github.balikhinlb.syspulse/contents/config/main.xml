@@ -31,7 +31,7 @@
       <default>true</default>
     </entry>
     <entry name="tempCeil" type="Int">
-      <default>95</default>
+      <default>0</default>
     </entry>
   </group>
 

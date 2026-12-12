@@ -16,8 +16,9 @@ PlasmoidItem {
     readonly property bool showTemp: plasmoid.configuration.showTemp ?? false             // показывать ли температуру
     readonly property bool showCpu: plasmoid.configuration.showCpu ?? true                // показывать ли загрузку CPU
     readonly property bool showRam: plasmoid.configuration.showRam ?? true                // показывать ли обычную RAM
-    // верх температурной шкалы: до него шкала зелёная→красная, выше — красный, столбик полный
-    readonly property int tempCeil: plasmoid.configuration.tempCeil ?? 95
+    // шкала температуры: 0 = брать предел у самой карты (драйвер его знает), иначе — вручную
+    readonly property int tempCeilCfg: plasmoid.configuration.tempCeil ?? 0
+    readonly property int tempSpan: 35                                      // ширина зелёной зоны вниз от предела, °C
     // ---------------------------------------------------------------------------
 
     property string scriptPath: decodeURIComponent(Qt.resolvedUrl("../scripts/syspulse.sh"))
@@ -29,7 +30,8 @@ PlasmoidItem {
     // и для диалога настроек (configGeneral.qml берёт его через proxyInterface)
     property var gpuList: []
     property var proxyInterface: ({
-        get gpuList() { return root.gpuList; }
+        get gpuList() { return root.gpuList; },
+        get tempLimit() { return root.tempLimit; }
     })
 
     property bool paused: false
@@ -42,6 +44,7 @@ PlasmoidItem {
     property int memUsed: 0      // MiB
     property int memTotal: 0     // MiB
     property int temp: -1        // °C
+    property int tempLimit: -1   // °C — температурный предел конкретной карты (из сенсора)
     property var procs: []
     property real cpu: 0         // %
     property int ramUsed: 0      // MiB
@@ -102,17 +105,23 @@ PlasmoidItem {
         if (!root.haveData) return "…";
         return root.temp >= 0 ? padLeft(root.temp, 3) + "°" : padLeft("—", 3) + "°";
     }
-    // Температура GPU — отдельная шкала, не процент загрузки:
-    // 40 °C у карты это простой, 85–90 °C штатная нагрузка под троттлинг-пределом.
-    // therefore столбик и цвет считаем от [tempCeil−60 … tempCeil].
+    // Температура GPU — отдельная шкала, привязанная к пределу самой карты:
+    // у видеокарты 40 °C это простой, но «нормальный» верх разный у разных карт:
+    // ноутбучная RTX 5090 уходит в троттлинг около 87 °C, десктопная AMD — около 100–110 °C.
+    // therefore низ шкалы (пустой, зелёный) = предел − tempSpan, верх (красный) = предел.
+    function tempCeilNow() {
+        if (root.tempCeilCfg > 0) return root.tempCeilCfg;
+        return root.tempLimit > 0 ? root.tempLimit : 95;
+    }
     function tempFrac() {
         if (root.temp < 0) return 0;
-        const lo = root.tempCeil - 60, hi = root.tempCeil;
-        return Math.min(1, Math.max(0, (root.temp - lo) / (hi - lo)));
+        const lo = root.tempCeilNow() - root.tempSpan;
+        return Math.min(1, Math.max(0, (root.temp - lo) / root.tempSpan));
     }
-    // опорные точки цвета по позиции на шкале (0..1): зелёный → жёлтый → оранжевый → красный
+    // опорные точки цвета по позиции на шкале (0..1): до ~55 % всё ещё зелёный —
+    // это штатная нагрузка, тревога начинается ближе к пределу
     readonly property var tempStops: [
-        [0.00, 120], [0.35, 100], [0.55, 75], [0.72, 45], [0.88, 20], [1.00, 0]
+        [0.00, 120], [0.55, 110], [0.75, 70], [0.90, 35], [1.00, 0]
     ]
     function tempColor() {
         if (root.temp < 0) return Kirigami.Theme.neutralTextColor;
@@ -218,6 +227,13 @@ PlasmoidItem {
                 case "mem_used":  root.memUsed = Number(val); parsed = true; break;
                 case "mem_total": root.memTotal = Number(val); parsed = true; break;
                 case "temp":   root.temp = Number(val); parsed = true; break;
+                case "tmax": {
+                    // пределKnown приходит с округлением вниз — оставляем максимум за сессию
+                    const v = Number(val);
+                    if (v > 0 && (root.tempLimit <= 0 || v > root.tempLimit))
+                        root.tempLimit = Math.min(v, 125);
+                    parsed = true; break;
+                }
                 case "power":  root.power = numOr(val, -1); parsed = true; break;
                 case "plimit": root.plimit = numOr(val, -1); parsed = true; break;
                 case "fan":    root.fan = numOr(val, -1); parsed = true; break;
@@ -288,6 +304,7 @@ PlasmoidItem {
         if (args.join(" ") !== root.sensorArgs) {
             root.sensorArgs = args.join(" ");
             root.prevStat = ""; root.prevCores = "";   // новый источник — прошлые счётчики невалидны
+            root.tempLimit = -1;                       // и предел у другой карты другой
         }
         // процессы нужны только в тултипе — просим их раз в procEveryMs
         const full = Date.now() - root.lastProcAt >= root.procEveryMs;
@@ -324,7 +341,7 @@ PlasmoidItem {
         }
         let html = `GPU: <b>${util.toFixed(0)}%</b>, VRAM: <b>${gib(memUsed)} / ${gib(memTotal)} GiB</b><br>`;
         if (temp >= 0) {
-            html += `Температура GPU: <b>${temp} °C</b> (шкала до ${tempCeil} °C)<br>`;
+            html += `Температура GPU: <b>${temp} °C</b> (предел карты ${tempCeilNow()} °C)<br>`;
         }
         html += `CPU: <b>${cpu.toFixed(0)}%</b>, RAM: <b>${gib(ramUsed)} / ${gib(ramTotal)} GiB</b><br>`;
         if (procs.length) {
@@ -562,7 +579,7 @@ PlasmoidItem {
         StatBar { label: "GPU";   fraction: root.util / 100; valueText: root.util.toFixed(0) + "%"; barColor: root.accent() }
         StatBar { label: "VRAM";  fraction: root.memPct() / 100; valueText: `${gib(memUsed)} / ${gib(memTotal)} GiB`; barColor: root.memAccent() }
         StatBar { label: "Темп."; fraction: root.tempFrac();
-                  valueText: root.temp >= 0 ? `${root.temp} / ${root.tempCeil} °C` : "н/д";
+                  valueText: root.temp >= 0 ? `${root.temp} / ${root.tempCeilNow()} °C` : "н/д";
                   barColor: root.tempColor() }
         StatBar { label: "Мощн."; fraction: root.plimit > 0 && root.power >= 0 ? Math.min(1, root.power / root.plimit) : 0;
                   valueText: root.power >= 0 ? (root.plimit > 0 ? `${root.power.toFixed(0)} / ${root.plimit.toFixed(0)} Вт` : `${root.power.toFixed(0)} Вт`) : "н/д";

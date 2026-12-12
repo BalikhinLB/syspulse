@@ -72,14 +72,14 @@ gpu_nvidia() {
     command -v "$NV" >/dev/null 2>&1 || { echo "error=no-nvidia-smi"; return 1; }
     local csv
     csv=$("$NV" -i "$GPU_INDEX" \
-          --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed \
+          --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed,temperature.gpu.tlimit \
           --format=csv,noheader,nounits 2>/dev/null | head -n 1)
     if [[ -z "$csv" || "$csv" == *"not found"* || "$csv" == "No devices"* ]]; then
         echo "error=no-gpu"
         return 1
     fi
-    local name util mem_used mem_total temp power plimit fan
-    IFS=',' read -r name util mem_used mem_total temp power plimit fan <<< "$csv"
+    local name util mem_used mem_total temp power plimit fan tlim
+    IFS=',' read -r name util mem_used mem_total temp power plimit fan tlim <<< "$csv"
     echo "name=$(trim "$name")"
     echo "util=$(trim "$util")"
     echo "mem_used=$(trim "$mem_used")"
@@ -88,6 +88,12 @@ gpu_nvidia() {
     echo "power=$(trim "$power")"
     echo "plimit=$(trim "$plimit")"
     [[ "$fan" == *N/A* ]] && echo "fan=-1" || echo "fan=$(trim "$fan")"
+    # предел троттлинга: свежие драйверы (Blackwell) отдают не абсолют, а запас до него —
+    # суммируем с текущей температурой; получаем порог самой карты, а не догадку
+    local tv=${temp%%.*} lv=${tlim//[^0-9]/}
+    if [[ -n "$lv" ]] && (( lv > 0 && lv < 40 )) && [[ -n "$tv" ]]; then
+        echo "tmax=$(( tv + lv ))"
+    fi
     return 0
 }
 
@@ -107,6 +113,8 @@ gpu_amd() {
     if hwmon=$(hwmon_with "$dev" temp); then
         local t; t=$(pick_temp "$hwmon")
         [[ -n "$t" ]] && echo "temp=$(( ${t//[^0-9-]/} / 1000 ))"
+        local mx; mx=$(catf "$hwmon/temp1_max" "$hwmon/temp1_crit")
+        [[ -n "$mx" ]] && echo "tmax=$(( ${mx//[^0-9]/} / 1000 ))"
     fi
     if hwmon=$(hwmon_with "$dev" power); then
         local p; p=$(catf "$hwmon/power1_input")
