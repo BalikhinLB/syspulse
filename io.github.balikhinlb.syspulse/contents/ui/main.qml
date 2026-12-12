@@ -16,6 +16,8 @@ PlasmoidItem {
     readonly property bool showTemp: plasmoid.configuration.showTemp ?? false             // показывать ли температуру
     readonly property bool showCpu: plasmoid.configuration.showCpu ?? true                // показывать ли загрузку CPU
     readonly property bool showRam: plasmoid.configuration.showRam ?? true                // показывать ли обычную RAM
+    // верх температурной шкалы: до него шкала зелёная→красная, выше — красный, столбик полный
+    readonly property int tempCeil: plasmoid.configuration.tempCeil ?? 95
     // ---------------------------------------------------------------------------
 
     property string scriptPath: decodeURIComponent(Qt.resolvedUrl("../scripts/syspulse.sh"))
@@ -100,8 +102,33 @@ PlasmoidItem {
         if (!root.haveData) return "…";
         return root.temp >= 0 ? padLeft(root.temp, 3) + "°" : padLeft("—", 3) + "°";
     }
+    // Температура GPU — отдельная шкала, не процент загрузки:
+    // 40 °C у карты это простой, 85–90 °C штатная нагрузка под троттлинг-пределом.
+    // therefore столбик и цвет считаем от [tempCeil−60 … tempCeil].
     function tempFrac() {
-        return root.temp >= 0 ? Math.min(1, root.temp / 100) : 0;
+        if (root.temp < 0) return 0;
+        const lo = root.tempCeil - 60, hi = root.tempCeil;
+        return Math.min(1, Math.max(0, (root.temp - lo) / (hi - lo)));
+    }
+    // опорные точки цвета по позиции на шкале (0..1): зелёный → жёлтый → оранжевый → красный
+    readonly property var tempStops: [
+        [0.00, 120], [0.35, 100], [0.55, 75], [0.72, 45], [0.88, 20], [1.00, 0]
+    ]
+    function tempColor() {
+        if (root.temp < 0) return Kirigami.Theme.neutralTextColor;
+        const f = tempFrac();
+        const s = root.tempStops;
+        let hue = s[0][1];
+        for (let i = 1; i < s.length; i++) {
+            if (f <= s[i][0]) {
+                const f0 = s[i - 1][0], h0 = s[i - 1][1];
+                const f1 = s[i][0], h1 = s[i][1];
+                hue = h0 + (h1 - h0) * (f - f0) / (f1 - f0);
+                break;
+            }
+            hue = s[i][1];
+        }
+        return Qt.hsla(Math.max(0, Math.min(120, hue)) / 360, 0.85, 0.55, 1.0);
     }
 
     function pctOf(used, total) {
@@ -297,7 +324,7 @@ PlasmoidItem {
         }
         let html = `GPU: <b>${util.toFixed(0)}%</b>, VRAM: <b>${gib(memUsed)} / ${gib(memTotal)} GiB</b><br>`;
         if (temp >= 0) {
-            html += `Температура GPU: <b>${temp} °C</b><br>`;
+            html += `Температура GPU: <b>${temp} °C</b> (шкала до ${tempCeil} °C)<br>`;
         }
         html += `CPU: <b>${cpu.toFixed(0)}%</b>, RAM: <b>${gib(ramUsed)} / ${gib(ramTotal)} GiB</b><br>`;
         if (procs.length) {
@@ -408,7 +435,7 @@ PlasmoidItem {
             Gauge {
                 visible: root.showTemp
                 fraction: root.tempFrac()
-                fillColor: root.haveData ? loadColor(root.temp >= 0 ? root.temp : 0) : Kirigami.Theme.neutralTextColor
+                fillColor: root.tempColor()
                 Layout.alignment: Qt.AlignVCenter
                 Layout.preferredHeight: compactText.height
             }
@@ -534,8 +561,9 @@ PlasmoidItem {
 
         StatBar { label: "GPU";   fraction: root.util / 100; valueText: root.util.toFixed(0) + "%"; barColor: root.accent() }
         StatBar { label: "VRAM";  fraction: root.memPct() / 100; valueText: `${gib(memUsed)} / ${gib(memTotal)} GiB`; barColor: root.memAccent() }
-        StatBar { label: "Темп."; fraction: root.temp >= 0 ? Math.min(1, root.temp / 100) : 0;
-                  valueText: root.temp >= 0 ? `${root.temp} °C` : "н/д"; barColor: loadColor(root.temp >= 0 ? root.temp : 0) }
+        StatBar { label: "Темп."; fraction: root.tempFrac();
+                  valueText: root.temp >= 0 ? `${root.temp} / ${root.tempCeil} °C` : "н/д";
+                  barColor: root.tempColor() }
         StatBar { label: "Мощн."; fraction: root.plimit > 0 && root.power >= 0 ? Math.min(1, root.power / root.plimit) : 0;
                   valueText: root.power >= 0 ? (root.plimit > 0 ? `${root.power.toFixed(0)} / ${root.plimit.toFixed(0)} Вт` : `${root.power.toFixed(0)} Вт`) : "н/д";
                   barColor: Kirigami.Theme.highlightColor }

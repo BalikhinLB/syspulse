@@ -92,6 +92,16 @@ KCM.SimpleKCM {
                 onValueModified: plasmoid.configuration.procEveryMs = value
             }
 
+            SpinBox {
+                id: tempCeilSpin
+                Kirigami.FormData.label: i18n("Предел температурной шкалы (°C):")
+                from: 70
+                to: 115
+                stepSize: 5
+                value: plasmoid.configuration.tempCeil ?? 95
+                onValueModified: plasmoid.configuration.tempCeil = value
+            }
+
             CheckBox {
                 Kirigami.FormData.label: i18n("Показывать:")
                 checked: cfg_showMem

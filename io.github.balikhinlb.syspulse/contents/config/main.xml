@@ -30,6 +30,9 @@
     <entry name="showRam" type="Bool">
       <default>true</default>
     </entry>
+    <entry name="tempCeil" type="Int">
+      <default>95</default>
+    </entry>
   </group>
 
 </kcfg>
