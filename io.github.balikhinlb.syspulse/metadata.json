@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Leonid Balikhin",
+                "Email": "balikhin.lb@gmail.com"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "Системный монитор текстом на панели: GPU, VRAM, CPU и RAM",
+        "Enabled": true,
+        "Icon": "utilities-system-monitor",
+        "Id": "io.github.balikhinlb.syspulse",
+        "License": "MIT",
+        "Name": "SysPulse",
+        "Version": "2.1.0",
+        "Website": "https://github.com/BalikhinLB/syspulse"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

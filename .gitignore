@@ -1,0 +1,11 @@
+# временное
+*.log
+*.zip
+*.tar.xz
+
+# OS
+.DS_Store
+Thumbs.db
+
+# KDE/Plasma локальные настройки (если появятся рядом с пакетом)
+.cache/
