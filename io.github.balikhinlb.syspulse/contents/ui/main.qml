@@ -412,16 +412,8 @@ PlasmoidItem {
     }
 
     // ---------- виджет на панель (компакт-репрезентация) ----------
-    implicitWidth: compact.implicitWidth
-    implicitHeight: compact.implicitHeight
-
-    Layout.minimumWidth: compact.implicitWidth
-    Layout.preferredWidth: compact.implicitWidth
-    Layout.maximumWidth: compact.implicitWidth
-    Layout.minimumHeight: compact.implicitHeight
-    Layout.preferredHeight: compact.implicitHeight
-    Layout.maximumHeight: compact.implicitHeight
-
+    // размеры задаёт сама компакт-репрезентация (её Layout.* ниже): в Plasma 6 панель
+    // берёт ограничения с неё, ссылки на неё из корня недоступны
     compactRepresentation: Item {
         id: compact
         implicitWidth: row.implicitWidth
@@ -585,7 +577,6 @@ PlasmoidItem {
                 model: ["Авто (первая доступная)"]
                     .concat(root.gpuList.map(g => `${g.model} [${g.vendor}${g.index}]`))
                 currentIndex: {
-                    root.gpuList;   // пересчитать, когда список карт определился
                     const v = root.effVendor();
                     if (v === "auto") return 0;
                     return root.gpuList.findIndex(g => g.vendor === v && g.index === root.gpuIndex) + 1;
@@ -615,7 +606,7 @@ PlasmoidItem {
         StatBar { label: "Кулер"; fraction: root.fan >= 0 ? root.fan / 100 : 0;
                   valueText: root.fan >= 0 ? `${root.fan} %` : "н/д"; barColor: Kirigami.Theme.highlightColor }
 
-        Rectangle { Layout.fillWidth: true; height: 1; opacity: 0.4; color: Kirigami.Theme.disabledTextColor }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; opacity: 0.4; color: Kirigami.Theme.disabledTextColor }
 
         Text { text: "CPU"; font.bold: true; color: Kirigami.Theme.textColor }
         StatBar { label: "загрузка"; fraction: root.cpu / 100; valueText: root.cpu.toFixed(0) + "%"; barColor: loadColor(root.cpu) }
@@ -655,7 +646,7 @@ PlasmoidItem {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; height: 1; opacity: 0.4; color: Kirigami.Theme.disabledTextColor }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; opacity: 0.4; color: Kirigami.Theme.disabledTextColor }
 
         Text { text: "RAM"; font.bold: true; color: Kirigami.Theme.textColor }
         StatBar { label: "RAM";  fraction: root.ramPct() / 100; valueText: `${gib(ramUsed)} / ${gib(ramTotal)} GiB`; barColor: loadColor(ramPct()) }
@@ -665,7 +656,7 @@ PlasmoidItem {
                   valueText: `${gib(root.swapUsed)} / ${gib(root.swapTotal)} GiB`;
                   barColor: loadColor(pctOf(root.swapUsed, root.swapTotal)) }
 
-        Rectangle { Layout.fillWidth: true; height: 1; opacity: 0.4; color: Kirigami.Theme.disabledTextColor }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; opacity: 0.4; color: Kirigami.Theme.disabledTextColor }
 
         RowLayout {
             Layout.fillWidth: true
