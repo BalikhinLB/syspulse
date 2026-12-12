@@ -26,13 +26,9 @@ PlasmoidItem {
     property string scanScriptPath: decodeURIComponent(Qt.resolvedUrl("../scripts/gpu-scan.sh"))
         .replace(/^file:\/\/\/?/, "/")
 
-    // список обнаруженных карт: [{vendor, index, model}] — для переключателя в попапе
-    // и для диалога настроек (configGeneral.qml берёт его через proxyInterface)
+    // список обнаруженных карт: [{vendor, index, model, tmax}] — только те, что реально отдают данные
     property var gpuList: []
-    property var proxyInterface: ({
-        get gpuList() { return root.gpuList; },
-        get tempLimit() { return root.tempLimit; }
-    })
+    property bool scanned: false
 
     property bool paused: false
     property bool busy: false
@@ -44,7 +40,7 @@ PlasmoidItem {
     property int memUsed: 0      // MiB
     property int memTotal: 0     // MiB
     property int temp: -1        // °C
-    property int tempLimit: -1   // °C — температурный предел конкретной карты (из сенсора)
+    property int sensorTmax: -1  // °C — предел троттлинга, который сообщил сенсор
     property var procs: []
     property real cpu: 0         // %
     property int ramUsed: 0      // MiB
@@ -111,7 +107,16 @@ PlasmoidItem {
     // therefore низ шкалы (пустой, зелёный) = предел − tempSpan, верх (красный) = предел.
     function tempCeilNow() {
         if (root.tempCeilCfg > 0) return root.tempCeilCfg;
-        return root.tempLimit > 0 ? root.tempLimit : 95;
+        // 1) предел из скана для той карты, с которой реально работаем
+        //    (авто-режим берёт первую карту списка — её же выбирает скрипт)
+        const v = root.effVendor();
+        let key = null;
+        if (v !== "auto") key = `${v}[${root.gpuIndex}]`;
+        else if (root.gpuList.length) key = `${root.gpuList[0].vendor}[${root.gpuList[0].index}]`;
+        const known = key ? root.gpuLimits[key] : undefined;
+        if (known > 0) return known;
+        // 2) предел, который сенсор сообщил по ходу опроса  3) нейтральная граница
+        return root.sensorTmax > 0 ? root.sensorTmax : 95;
     }
     function tempFrac() {
         if (root.temp < 0) return 0;
@@ -227,13 +232,7 @@ PlasmoidItem {
                 case "mem_used":  root.memUsed = Number(val); parsed = true; break;
                 case "mem_total": root.memTotal = Number(val); parsed = true; break;
                 case "temp":   root.temp = Number(val); parsed = true; break;
-                case "tmax": {
-                    // пределKnown приходит с округлением вниз — оставляем максимум за сессию
-                    const v = Number(val);
-                    if (v > 0 && (root.tempLimit <= 0 || v > root.tempLimit))
-                        root.tempLimit = Math.min(v, 125);
-                    parsed = true; break;
-                }
+                case "tmax":   root.sensorTmax = numOr(val, -1); parsed = true; break;
                 case "power":  root.power = numOr(val, -1); parsed = true; break;
                 case "plimit": root.plimit = numOr(val, -1); parsed = true; break;
                 case "fan":    root.fan = numOr(val, -1); parsed = true; break;
@@ -288,10 +287,20 @@ PlasmoidItem {
 
     // аргументы сенсора: заодно замечаем смену настроек (диалог/переключатель в попапе)
     property string sensorArgs: ""
+    // вендор, с которым реально работаем. Настройка могла остаться от другой карты
+    // или другой системы (например gpuVendor=amd, а AMD в системе нет) — такой режим
+    // заведомо пустой, поэтому возвращаемся на авто
+    function effVendor() {
+        const v = root.gpuVendor;
+        if (v === "auto" || !root.scanned) return v;
+        return root.gpuList.some(g => g.vendor === v && g.index === root.gpuIndex) ? v : "auto";
+    }
+
     function currentArgs() {
         let a = [];
-        if (root.gpuVendor !== "auto")
-            a = a.concat(["--gpu", root.gpuVendor, "--index", String(root.gpuIndex)]);
+        const v = root.effVendor();
+        if (v !== "auto")
+            a = a.concat(["--gpu", v, "--index", String(root.gpuIndex)]);
         return a;
     }
 
@@ -304,7 +313,7 @@ PlasmoidItem {
         if (args.join(" ") !== root.sensorArgs) {
             root.sensorArgs = args.join(" ");
             root.prevStat = ""; root.prevCores = "";   // новый источник — прошлые счётчики невалидны
-            root.tempLimit = -1;                       // и предел у другой карты другой
+            root.sensorTmax = -1;                      // и предел у другой карты другой
         }
         // процессы нужны только в тултипе — просим их раз в procEveryMs
         const full = Date.now() - root.lastProcAt >= root.procEveryMs;
@@ -315,7 +324,8 @@ PlasmoidItem {
             if (!ok || root.errorText !== "") {
                 const code = root.errorText;
                 // если GPU не нашёлся и он не выбран вручную — пробуем nvidia-smi напрямую
-                if (root.gpuVendor === "auto" || root.gpuVendor === "nvidia") {
+                const v = effVendor();
+                if (v === "auto" || v === "nvidia") {
                     runner.exec(fallbackCommand(), function (r2) {
                         handleFallback(r2);
                         if (!root.haveData && code) root.errorText = errorTextFor(code);
@@ -368,9 +378,13 @@ PlasmoidItem {
     }
 
     // один раз при старте: какие видеокарты вообще есть в системе
+    // предел троттлинга по данным скана: "vendor[index]" → °C
+    property var gpuLimits: ({})
+
     function scanGpus() {
         runner.exec("bash '" + root.scanScriptPath + "'", function (result) {
             const out = [];
+            const lim = {};
             for (const line of (result.stdout ?? "").split(/\r?\n/)) {
                 if (!line.startsWith("vendor=")) continue;
                 const kv = {};
@@ -378,9 +392,16 @@ PlasmoidItem {
                     const eq = part.indexOf("=");
                     if (eq > 0) kv[part.slice(0, eq)] = part.slice(eq + 1);
                 }
-                out.push({ vendor: kv.vendor, index: Number(kv.index ?? 0), model: kv.model ?? "" });
+                const g = {
+                    vendor: kv.vendor, index: Number(kv.index ?? 0),
+                    model: kv.model ?? "", tmax: Number(kv.tmax ?? -1)
+                };
+                out.push(g);
+                if (g.tmax > 0) lim[`${g.vendor}[${g.index}]`] = g.tmax;
             }
             root.gpuList = out;
+            root.gpuLimits = lim;
+            root.scanned = true;
         });
     }
 
@@ -561,14 +582,21 @@ PlasmoidItem {
                 id: gpuSwitch
                 visible: root.gpuList.length > 1
                 Layout.preferredWidth: Math.min(implicitContentWidth + 40, 240)
-                model: root.gpuList.map(g => `${g.model} [${g.vendor}${g.index}]`)
+                model: ["Авто (первая доступная)"]
+                    .concat(root.gpuList.map(g => `${g.model} [${g.vendor}${g.index}]`))
                 currentIndex: {
                     root.gpuList;   // пересчитать, когда список карт определился
-                    return root.gpuList.findIndex(
-                        g => (root.gpuVendor === "auto" || g.vendor === root.gpuVendor) && g.index === root.gpuIndex);
+                    const v = root.effVendor();
+                    if (v === "auto") return 0;
+                    return root.gpuList.findIndex(g => g.vendor === v && g.index === root.gpuIndex) + 1;
                 }
                 onActivated: function (ix) {
-                    const g = root.gpuList[ix];
+                    if (ix <= 0) {
+                        plasmoid.configuration.gpuVendor = "auto";
+                        plasmoid.configuration.gpuIndex = 0;
+                        return;
+                    }
+                    const g = root.gpuList[ix - 1];
                     if (!g) return;
                     plasmoid.configuration.gpuVendor = g.vendor;
                     plasmoid.configuration.gpuIndex = g.index;
