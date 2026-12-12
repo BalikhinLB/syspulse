@@ -95,6 +95,15 @@ PlasmoidItem {
     function memText() { return fmtMem(root.memUsed, root.memTotal); }
     function ramText() { return fmtMem(root.ramUsed, root.ramTotal); }
 
+    // " 74°" — всегда 4 символа; "—" если датчика нет (AMD/Intel без hwmon-температуры)
+    function tempText() {
+        if (!root.haveData) return "…";
+        return root.temp >= 0 ? padLeft(root.temp, 3) + "°" : padLeft("—", 3) + "°";
+    }
+    function tempFrac() {
+        return root.temp >= 0 ? Math.min(1, root.temp / 100) : 0;
+    }
+
     function pctOf(used, total) {
         return total > 0 ? used * 100.0 / total : 0;
     }
@@ -383,6 +392,30 @@ PlasmoidItem {
             Text {
                 id: compactText
                 text: root.utilText()
+                color: "white"
+                font: root.monoFont
+            }
+
+            // температура этой же GPU — сразу после загрузки
+            Text {
+                visible: root.showTemp
+                text: "T"
+                color: "white"
+                font: Kirigami.Theme.defaultFont
+                Layout.leftMargin: Kirigami.Units.smallSpacing
+            }
+
+            Gauge {
+                visible: root.showTemp
+                fraction: root.tempFrac()
+                fillColor: root.haveData ? loadColor(root.temp >= 0 ? root.temp : 0) : Kirigami.Theme.neutralTextColor
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredHeight: compactText.height
+            }
+
+            Text {
+                visible: root.showTemp
+                text: root.tempText()
                 color: "white"
                 font: root.monoFont
             }
